@@ -16,7 +16,6 @@
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with Pyrogram.  If not, see <http://www.gnu.org/licenses/>.
 
-import inspect
 import sqlite3
 import time
 from typing import List, Tuple, Any
@@ -169,45 +168,38 @@ class SQLiteStorage(Storage):
 
         return get_input_peer(*r)
 
-    def _get(self):
-        attr = inspect.stack()[2].function
-
+    def _get(self, attr):
         return self.conn.execute(
             f"SELECT {attr} FROM sessions"
         ).fetchone()[0]
 
-    def _set(self, value: Any):
-        attr = inspect.stack()[2].function
-
+    def _set(self, attr, value: Any):
         with self.conn:
             self.conn.execute(
                 f"UPDATE sessions SET {attr} = ?",
                 (value,)
             )
 
-    def _accessor(self, value: Any = object):
-        return self._get() if value == object else self._set(value)
-
     async def dc_id(self, value: int = object):
-        return self._accessor(value)
+        return self._get("dc_id") if value == object else self._set("dc_id", value)
 
     async def api_id(self, value: int = object):
-        return self._accessor(value)
+        return self._get("api_id") if value == object else self._set("api_id", value)
 
     async def test_mode(self, value: bool = object):
-        return self._accessor(value)
+        return self._get("test_mode") if value == object else self._set("test_mode", value)
 
     async def auth_key(self, value: bytes = object):
-        return self._accessor(value)
+        return self._get("auth_key") if value == object else self._set("auth_key", value)
 
     async def date(self, value: int = object):
-        return self._accessor(value)
+        return self._get("date") if value == object else self._set("date", value)
 
     async def user_id(self, value: int = object):
-        return self._accessor(value)
+        return self._get("user_id") if value == object else self._set("user_id", value)
 
     async def is_bot(self, value: bool = object):
-        return self._accessor(value)
+        return self._get("is_bot") if value == object else self._set("is_bot", value)
 
     def version(self, value: int = object):
         if value == object:
