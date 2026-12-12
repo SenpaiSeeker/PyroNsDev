@@ -77,6 +77,16 @@ class RPCError(Exception):
         error_id = re.sub(r"_\d+", "_X", error_message)
 
         if error_id not in exceptions[error_code]:
+            for code_map in exceptions.values():
+                if error_id in code_map:
+                    raise getattr(
+                        import_module("pyrogram.errors"),
+                        code_map[error_id]
+                    )(value=f"[{error_code} {error_message}]",
+                      rpc_name=rpc_name,
+                      is_unknown=False,
+                      is_signed=is_signed)
+
             raise getattr(
                 import_module("pyrogram.errors"),
                 exceptions[error_code]["_"]
