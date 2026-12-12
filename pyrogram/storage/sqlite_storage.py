@@ -16,7 +16,9 @@
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with Pyrogram.  If not, see <http://www.gnu.org/licenses/>.
 
+import asyncio
 import aiosqlite
+import contextlib
 import sqlite3
 import time
 from typing import List, Tuple, Any
@@ -106,6 +108,25 @@ class SQLiteStorage(Storage):
         super().__init__(name)
 
         self.conn = None  # type: aiosqlite.Connection
+        self._op_lock = None
+
+    def _lock(self):
+        if self._op_lock is None:
+            self._op_lock = asyncio.Lock()
+        return self._op_lock
+
+    async def _run(self, factory):
+        async with self._lock():
+            try:
+                return await factory()
+            except (sqlite3.InterfaceError, sqlite3.OperationalError):
+                with contextlib.suppress(Exception):
+                    await self.conn.rollback()
+                return await factory()
+
+    async def _close_cursor(self, cursor):
+        with contextlib.suppress(Exception):
+            await cursor.close()
 
     async def create(self):
         await self.conn.executescript(SCHEMA)
@@ -136,6 +157,9 @@ class SQLiteStorage(Storage):
         raise NotImplementedError
 
     async def update_peers(self, peers: List[Tuple]):
+        await self._run(lambda: self._update_peers(peers))
+
+    async def _update_peers(self, peers: List[Tuple]):
         rows = []
         username_rows = []
         ids_with_usernames = set()
@@ -156,7 +180,7 @@ class SQLiteStorage(Storage):
                     ids_with_usernames.add(peer_id)
 
         if rows:
-            await self.conn.executemany(
+            cursor = await self.conn.executemany(
                 "INSERT INTO peers (id, access_hash, type, username, phone_number) "
                 "VALUES (?, ?, ?, ?, ?) "
                 "ON CONFLICT(id) DO UPDATE SET "
@@ -168,28 +192,37 @@ class SQLiteStorage(Storage):
                 "phone_number = COALESCE(NULLIF(excluded.phone_number, ''), peers.phone_number)",
                 rows,
             )
+            await self._close_cursor(cursor)
 
         if username_rows:
             placeholders = ", ".join("?" for _ in ids_with_usernames)
             try:
-                await self.conn.execute(
+                cursor = await self.conn.execute(
                     f"DELETE FROM usernames WHERE id IN ({placeholders})",
                     tuple(ids_with_usernames),
                 )
-                await self.conn.executemany(
+                await self._close_cursor(cursor)
+                cursor = await self.conn.executemany(
                     "REPLACE INTO usernames (id, username) VALUES (?, ?)",
                     username_rows,
                 )
+                await self._close_cursor(cursor)
                 await self.conn.commit()
             except sqlite3.OperationalError:
                 await self.conn.rollback()
 
     async def get_peer_by_id(self, peer_id: int):
+        return await self._run(lambda: self._get_peer_by_id(peer_id))
+
+    async def _get_peer_by_id(self, peer_id: int):
         cursor = await self.conn.execute(
             "SELECT id, access_hash, type FROM peers WHERE id = ?",
             (peer_id,)
         )
-        r = await cursor.fetchone()
+        try:
+            r = await cursor.fetchone()
+        finally:
+            await self._close_cursor(cursor)
 
         if r is None:
             raise KeyError(f"ID not found: {peer_id}")
@@ -197,6 +230,9 @@ class SQLiteStorage(Storage):
         return get_input_peer(*r)
 
     async def get_peer_by_username(self, username: str):
+        return await self._run(lambda: self._get_peer_by_username(username))
+
+    async def _get_peer_by_username(self, username: str):
         r = None
 
         try:
@@ -207,7 +243,10 @@ class SQLiteStorage(Storage):
                 "ORDER BY p.last_update_on DESC",
                 (username,),
             )
-            r = await cursor.fetchone()
+            try:
+                r = await cursor.fetchone()
+            finally:
+                await self._close_cursor(cursor)
         except sqlite3.OperationalError:
             r = None
 
@@ -217,7 +256,10 @@ class SQLiteStorage(Storage):
                 "ORDER BY last_update_on DESC",
                 (username,)
             )
-            r = await cursor.fetchone()
+            try:
+                r = await cursor.fetchone()
+            finally:
+                await self._close_cursor(cursor)
 
         if r is None:
             raise KeyError(f"Username not found: {username}")
@@ -228,11 +270,17 @@ class SQLiteStorage(Storage):
         return get_input_peer(*r[:3])
 
     async def get_peer_by_phone_number(self, phone_number: str):
+        return await self._run(lambda: self._get_peer_by_phone_number(phone_number))
+
+    async def _get_peer_by_phone_number(self, phone_number: str):
         cursor = await self.conn.execute(
             "SELECT id, access_hash, type FROM peers WHERE phone_number = ?",
             (phone_number,)
         )
-        r = await cursor.fetchone()
+        try:
+            r = await cursor.fetchone()
+        finally:
+            await self._close_cursor(cursor)
 
         if r is None:
             raise KeyError(f"Phone number not found: {phone_number}")
@@ -240,15 +288,25 @@ class SQLiteStorage(Storage):
         return get_input_peer(*r)
 
     async def _get(self, attr):
+        return await self._run(lambda: self._do_get(attr))
+
+    async def _do_get(self, attr):
         cursor = await self.conn.execute(f"SELECT {attr} FROM sessions")
-        r = await cursor.fetchone()
+        try:
+            r = await cursor.fetchone()
+        finally:
+            await self._close_cursor(cursor)
         return r[0]
 
     async def _set(self, attr, value: Any):
-        await self.conn.execute(
+        return await self._run(lambda: self._do_set(attr, value))
+
+    async def _do_set(self, attr, value: Any):
+        cursor = await self.conn.execute(
             f"UPDATE sessions SET {attr} = ?",
             (value,)
         )
+        await self._close_cursor(cursor)
         await self.conn.commit()
 
     async def dc_id(self, value: int = object):
@@ -274,14 +332,23 @@ class SQLiteStorage(Storage):
 
     async def version(self, value: int = object):
         if value == object:
-            cursor = await self.conn.execute(
-                "SELECT number FROM version"
-            )
-            r = await cursor.fetchone()
-            return r[0]
+            return await self._run(lambda: self._do_version_get())
+        return await self._run(lambda: self._do_version_set(value))
 
-        await self.conn.execute(
+    async def _do_version_get(self):
+        cursor = await self.conn.execute(
+            "SELECT number FROM version"
+        )
+        try:
+            r = await cursor.fetchone()
+        finally:
+            await self._close_cursor(cursor)
+        return r[0]
+
+    async def _do_version_set(self, value: int):
+        cursor = await self.conn.execute(
             "UPDATE version SET number = ?",
             (value,)
         )
+        await self._close_cursor(cursor)
         await self.conn.commit()
