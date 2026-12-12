@@ -20,7 +20,7 @@ import pyrogram
 
 from datetime import datetime
 from pyrogram import enums, raw, types, utils
-from pyrogram.errors import PeerIdInvalid
+from pyrogram.errors import ChannelInvalid, ChannelPrivate, PeerIdInvalid
 from typing import BinaryIO, Callable, List, Optional, Union
 from ..object import Object
 from ..update import Update
@@ -197,8 +197,14 @@ class Story(Object, Update):
         elif isinstance(peer, raw.types.InputPeerChannel):
             peer_id = utils.get_input_peer_id(peer)
             if peer_id not in chats:
-                r = await client.invoke(raw.functions.channels.GetChannels(id=[peer]))
-                chats.update({peer_id: r.chats[0]})
+                try:
+                    r = await client.invoke(
+                        raw.functions.channels.GetChannels(id=[peer])
+                    )
+                except (ChannelInvalid, ChannelPrivate, PeerIdInvalid):
+                    pass
+                else:
+                    chats.update({peer_id: r.chats[0]})
         else:
             peer_id = utils.get_raw_peer_id(peer)
 
@@ -217,7 +223,7 @@ class Story(Object, Update):
                 users.update({i.id: i for i in r})
 
         from_user = types.User._parse(client, users.get(peer_id, None))
-        sender_chat = types.Chat._parse_channel_chat(client, chats[peer_id]) if not from_user else None
+        sender_chat = types.Chat._parse_channel_chat(client, chats[peer_id]) if not from_user and peer_id in chats else None
         chat = sender_chat if not from_user else types.Chat._parse_user_chat(client, users.get(peer_id, None))
 
         privacy_map = {

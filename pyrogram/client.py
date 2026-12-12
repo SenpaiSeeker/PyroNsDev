@@ -47,7 +47,7 @@ from pyrogram.errors import (
     SessionPasswordNeeded,
     VolumeLocNotFound, ChannelPrivate,
     BadRequest, AuthBytesInvalid, PersistentTimestampOutdated,
-    RPCError,
+    RPCError, ChannelInvalid, PeerIdInvalid,
 )
 from .connection import Connection
 from .connection.transport import TCP, TCPAbridged
@@ -744,6 +744,8 @@ class Client(Methods):
                                 diff = None
                         except (
                             ChannelPrivate,
+                            ChannelInvalid,
+                            PeerIdInvalid,
                             PersistentTimestampOutdated,
                             TimeoutError,
                         ):
