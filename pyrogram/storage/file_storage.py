@@ -18,8 +18,9 @@
 
 import logging
 import os
-import sqlite3
 from pathlib import Path
+
+import aiosqlite
 
 from .sqlite_storage import SQLiteStorage
 
@@ -34,53 +35,52 @@ class FileStorage(SQLiteStorage):
 
         self.database = workdir / (self.name + self.FILE_EXTENSION)
 
-    def update(self):
-        version = self.version()
+    async def update(self):
+        version = await self.version()
 
         if version == 1:
-            with self.conn:
-                self.conn.execute("DELETE FROM peers")
+            await self.conn.execute("DELETE FROM peers")
+            await self.conn.commit()
 
             version += 1
 
         if version == 2:
-            with self.conn:
-                self.conn.execute("ALTER TABLE sessions ADD api_id INTEGER")
+            await self.conn.execute("ALTER TABLE sessions ADD api_id INTEGER")
+            await self.conn.commit()
 
             version += 1
 
         if version == 3:
-            with self.conn:
-                self.conn.execute(
-                    "CREATE TABLE IF NOT EXISTS usernames "
-                    "(id INTEGER, username TEXT)"
-                )
-                self.conn.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_usernames_id "
-                    "ON usernames (id)"
-                )
-                self.conn.execute(
-                    "CREATE INDEX IF NOT EXISTS idx_usernames_username "
-                    "ON usernames (username)"
-                )
+            await self.conn.execute(
+                "CREATE TABLE IF NOT EXISTS usernames "
+                "(id INTEGER, username TEXT)"
+            )
+            await self.conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_usernames_id "
+                "ON usernames (id)"
+            )
+            await self.conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_usernames_username "
+                "ON usernames (username)"
+            )
+            await self.conn.commit()
 
             version += 1
 
-        self.version(version)
+        await self.version(version)
 
     async def open(self):
         path = self.database
         file_exists = path.is_file()
 
-        self.conn = sqlite3.connect(str(path), timeout=1, check_same_thread=False)
+        self.conn = await aiosqlite.connect(str(path), timeout=1)
 
         if not file_exists:
-            self.create()
+            await self.create()
         else:
-            self.update()
+            await self.update()
 
-        with self.conn:
-            self.conn.execute("VACUUM")
+        await self.conn.execute("VACUUM")
 
     async def delete(self):
         os.remove(self.database)

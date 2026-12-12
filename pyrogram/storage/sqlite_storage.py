@@ -16,6 +16,7 @@
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with Pyrogram.  If not, see <http://www.gnu.org/licenses/>.
 
+import aiosqlite
 import sqlite3
 import time
 from typing import List, Tuple, Any
@@ -104,31 +105,32 @@ class SQLiteStorage(Storage):
     def __init__(self, name: str):
         super().__init__(name)
 
-        self.conn = None  # type: sqlite3.Connection
+        self.conn = None  # type: aiosqlite.Connection
 
-    def create(self):
-        with self.conn:
-            self.conn.executescript(SCHEMA)
+    async def create(self):
+        await self.conn.executescript(SCHEMA)
 
-            self.conn.execute(
-                "INSERT INTO version VALUES (?)",
-                (self.VERSION,)
-            )
+        await self.conn.execute(
+            "INSERT INTO version VALUES (?)",
+            (self.VERSION,)
+        )
 
-            self.conn.execute(
-                "INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (2, None, None, None, 0, None, None)
-            )
+        await self.conn.execute(
+            "INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (2, None, None, None, 0, None, None)
+        )
+
+        await self.conn.commit()
 
     async def open(self):
         raise NotImplementedError
 
     async def save(self):
         await self.date(int(time.time()))
-        self.conn.commit()
+        await self.conn.commit()
 
     async def close(self):
-        self.conn.close()
+        await self.conn.close()
 
     async def delete(self):
         raise NotImplementedError
@@ -154,7 +156,7 @@ class SQLiteStorage(Storage):
                     ids_with_usernames.add(peer_id)
 
         if rows:
-            self.conn.executemany(
+            await self.conn.executemany(
                 "INSERT INTO peers (id, access_hash, type, username, phone_number) "
                 "VALUES (?, ?, ?, ?, ?) "
                 "ON CONFLICT(id) DO UPDATE SET "
@@ -170,23 +172,24 @@ class SQLiteStorage(Storage):
         if username_rows:
             placeholders = ", ".join("?" for _ in ids_with_usernames)
             try:
-                with self.conn:
-                    self.conn.execute(
-                        f"DELETE FROM usernames WHERE id IN ({placeholders})",
-                        tuple(ids_with_usernames),
-                    )
-                    self.conn.executemany(
-                        "REPLACE INTO usernames (id, username) VALUES (?, ?)",
-                        username_rows,
-                    )
+                await self.conn.execute(
+                    f"DELETE FROM usernames WHERE id IN ({placeholders})",
+                    tuple(ids_with_usernames),
+                )
+                await self.conn.executemany(
+                    "REPLACE INTO usernames (id, username) VALUES (?, ?)",
+                    username_rows,
+                )
+                await self.conn.commit()
             except sqlite3.OperationalError:
-                pass
+                await self.conn.rollback()
 
     async def get_peer_by_id(self, peer_id: int):
-        r = self.conn.execute(
+        cursor = await self.conn.execute(
             "SELECT id, access_hash, type FROM peers WHERE id = ?",
             (peer_id,)
-        ).fetchone()
+        )
+        r = await cursor.fetchone()
 
         if r is None:
             raise KeyError(f"ID not found: {peer_id}")
@@ -197,22 +200,24 @@ class SQLiteStorage(Storage):
         r = None
 
         try:
-            r = self.conn.execute(
+            cursor = await self.conn.execute(
                 "SELECT p.id, p.access_hash, p.type, p.last_update_on "
                 "FROM peers p JOIN usernames u ON p.id = u.id "
                 "WHERE u.username = ? "
                 "ORDER BY p.last_update_on DESC",
                 (username,),
-            ).fetchone()
+            )
+            r = await cursor.fetchone()
         except sqlite3.OperationalError:
             r = None
 
         if r is None:
-            r = self.conn.execute(
+            cursor = await self.conn.execute(
                 "SELECT id, access_hash, type, last_update_on FROM peers WHERE username = ?"
                 "ORDER BY last_update_on DESC",
                 (username,)
-            ).fetchone()
+            )
+            r = await cursor.fetchone()
 
         if r is None:
             raise KeyError(f"Username not found: {username}")
@@ -223,57 +228,60 @@ class SQLiteStorage(Storage):
         return get_input_peer(*r[:3])
 
     async def get_peer_by_phone_number(self, phone_number: str):
-        r = self.conn.execute(
+        cursor = await self.conn.execute(
             "SELECT id, access_hash, type FROM peers WHERE phone_number = ?",
             (phone_number,)
-        ).fetchone()
+        )
+        r = await cursor.fetchone()
 
         if r is None:
             raise KeyError(f"Phone number not found: {phone_number}")
 
         return get_input_peer(*r)
 
-    def _get(self, attr):
-        return self.conn.execute(
-            f"SELECT {attr} FROM sessions"
-        ).fetchone()[0]
+    async def _get(self, attr):
+        cursor = await self.conn.execute(f"SELECT {attr} FROM sessions")
+        r = await cursor.fetchone()
+        return r[0]
 
-    def _set(self, attr, value: Any):
-        with self.conn:
-            self.conn.execute(
-                f"UPDATE sessions SET {attr} = ?",
-                (value,)
-            )
+    async def _set(self, attr, value: Any):
+        await self.conn.execute(
+            f"UPDATE sessions SET {attr} = ?",
+            (value,)
+        )
+        await self.conn.commit()
 
     async def dc_id(self, value: int = object):
-        return self._get("dc_id") if value == object else self._set("dc_id", value)
+        return await self._get("dc_id") if value == object else await self._set("dc_id", value)
 
     async def api_id(self, value: int = object):
-        return self._get("api_id") if value == object else self._set("api_id", value)
+        return await self._get("api_id") if value == object else await self._set("api_id", value)
 
     async def test_mode(self, value: bool = object):
-        return self._get("test_mode") if value == object else self._set("test_mode", value)
+        return await self._get("test_mode") if value == object else await self._set("test_mode", value)
 
     async def auth_key(self, value: bytes = object):
-        return self._get("auth_key") if value == object else self._set("auth_key", value)
+        return await self._get("auth_key") if value == object else await self._set("auth_key", value)
 
     async def date(self, value: int = object):
-        return self._get("date") if value == object else self._set("date", value)
+        return await self._get("date") if value == object else await self._set("date", value)
 
     async def user_id(self, value: int = object):
-        return self._get("user_id") if value == object else self._set("user_id", value)
+        return await self._get("user_id") if value == object else await self._set("user_id", value)
 
     async def is_bot(self, value: bool = object):
-        return self._get("is_bot") if value == object else self._set("is_bot", value)
+        return await self._get("is_bot") if value == object else await self._set("is_bot", value)
 
-    def version(self, value: int = object):
+    async def version(self, value: int = object):
         if value == object:
-            return self.conn.execute(
+            cursor = await self.conn.execute(
                 "SELECT number FROM version"
-            ).fetchone()[0]
-        else:
-            with self.conn:
-                self.conn.execute(
-                    "UPDATE version SET number = ?",
-                    (value,)
-                )
+            )
+            r = await cursor.fetchone()
+            return r[0]
+
+        await self.conn.execute(
+            "UPDATE version SET number = ?",
+            (value,)
+        )
+        await self.conn.commit()
