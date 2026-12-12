@@ -37,6 +37,8 @@ async def _send_with_guest_join(client, rpc, peer, business_connection_id=None):
     except RPCError as e:
         if "CHAT_GUEST_SEND_FORBIDDEN" not in str(e).upper():
             raise
+        if not isinstance(peer, raw.types.InputPeerChannel):
+            raise
         full = await client.invoke(
             raw.functions.channels.GetFullChannel(channel=peer)
         )
@@ -45,12 +47,13 @@ async def _send_with_guest_join(client, rpc, peer, business_connection_id=None):
         )
         if not linked:
             raise
+        linked_peer = await client.resolve_peer(
+            utils.get_channel_id(linked)
+        )
+        if not isinstance(linked_peer, raw.types.InputPeerChannel):
+            raise
         await client.invoke(
-            raw.functions.channels.JoinChannel(
-                channel=await client.resolve_peer(
-                    utils.get_channel_id(linked)
-                )
-            )
+            raw.functions.channels.JoinChannel(channel=linked_peer)
         )
         rpc.random_id = client.rnd_id()
         if business_connection_id:

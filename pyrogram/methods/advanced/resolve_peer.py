@@ -183,7 +183,13 @@ class ResolvePeer:
             raise ConnectionError("Client has not been started yet")
 
         try:
-            return await self.storage.get_peer_by_id(peer_id)
+            cached_peer = await self.storage.get_peer_by_id(peer_id)
+            if isinstance(
+                cached_peer,
+                (raw.types.InputPeerUser, raw.types.InputPeerChannel),
+            ) and not cached_peer.access_hash:
+                raise KeyError(peer_id)
+            return cached_peer
         except KeyError:
             if isinstance(peer_id, str):
                 if peer_id in ("self", "me"):

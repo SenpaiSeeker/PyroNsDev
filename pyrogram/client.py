@@ -718,24 +718,35 @@ class Client(Methods):
 
                     if not isinstance(message, raw.types.MessageEmpty):
                         try:
-                            diff = await self.invoke(
-                                raw.functions.updates.GetChannelDifference(
-                                    channel=await self.resolve_peer(
-                                        utils.get_channel_id(channel_id)
-                                    ),
-                                    filter=raw.types.ChannelMessagesFilter(
-                                        ranges=[
-                                            raw.types.MessageRange(
-                                                min_id=update.message.id,
-                                                max_id=update.message.id,
-                                            )
-                                        ]
-                                    ),
-                                    pts=pts - pts_count,
-                                    limit=pts,
-                                )
+                            resolved_channel = await self.resolve_peer(
+                                utils.get_channel_id(channel_id)
                             )
-                        except (ChannelPrivate, PersistentTimestampOutdated):
+                            if isinstance(
+                                resolved_channel, raw.types.InputChannel
+                            ):
+                                diff = await self.invoke(
+                                    raw.functions.updates.GetChannelDifference(
+                                        channel=resolved_channel,
+                                        filter=raw.types.ChannelMessagesFilter(
+                                            ranges=[
+                                                raw.types.MessageRange(
+                                                    min_id=update.message.id,
+                                                    max_id=update.message.id,
+                                                )
+                                            ]
+                                        ),
+                                        pts=pts - pts_count,
+                                        limit=pts,
+                                        force=False,
+                                    )
+                                )
+                            else:
+                                diff = None
+                        except (
+                            ChannelPrivate,
+                            PersistentTimestampOutdated,
+                            TimeoutError,
+                        ):
                             pass
                         except RPCError as e:
                             # Telegram can answer GetChannelDifference with
@@ -759,7 +770,7 @@ class Client(Methods):
                             else:
                                 raise
                         else:
-                            if not isinstance(diff, raw.types.updates.ChannelDifferenceEmpty):
+                            if diff is not None and not isinstance(diff, raw.types.updates.ChannelDifferenceEmpty):
                                 users.update({u.id: u for u in diff.users})
                                 chats.update({c.id: c for c in diff.chats})
 
