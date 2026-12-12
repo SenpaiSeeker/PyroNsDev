@@ -43,11 +43,13 @@ async def _send_with_guest_join(client, rpc, peer, business_connection_id=None):
         linked = getattr(
             getattr(full, "full_chat", None), "linked_chat_id", None
         )
-        if linked is None:
+        if not linked:
             raise
         await client.invoke(
             raw.functions.channels.JoinChannel(
-                channel=await client.resolve_peer(linked)
+                channel=await client.resolve_peer(
+                    utils.get_channel_id(linked)
+                )
             )
         )
         rpc.random_id = client.rnd_id()

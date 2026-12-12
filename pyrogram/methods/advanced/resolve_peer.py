@@ -41,6 +41,8 @@ class ResolvePeer:
 
         items = getattr(cache, "_cache", None)
         if items is None:
+            items = getattr(cache, "store", None)
+        if items is None:
             return None
 
         for (_, _message_id), parsed_message in items.items():
@@ -70,9 +72,12 @@ class ResolvePeer:
             access_hash = getattr(raw_chat, "access_hash", 0) or 0
 
             if isinstance(raw_message.peer_id, raw.types.PeerUser):
+                sender_raw = getattr(sender, "raw", None)
                 return raw.types.InputPeerUser(
                     user_id=utils.get_raw_peer_id(raw_message.peer_id),
-                    access_hash=access_hash,
+                    access_hash=(
+                        getattr(sender_raw, "access_hash", 0) or 0
+                    ),
                 )
             if isinstance(raw_message.peer_id, raw.types.PeerChat):
                 return raw.types.InputPeerChat(chat_id=raw_message.peer_id.chat_id)

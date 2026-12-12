@@ -188,7 +188,14 @@ class Session:
         self.ping_task_event.set()
 
         if self.ping_task is not None:
-            await self.ping_task
+            try:
+                await asyncio.shield(self.ping_task)
+            except asyncio.CancelledError:
+                if asyncio.current_task().cancelling() > 0:
+                    raise
+            except Exception:
+                pass
+            self.ping_task = None
 
         self.ping_task_event.clear()
 
@@ -405,10 +412,16 @@ class Session:
             raise e
 
         if wait_response:
-            with contextlib.suppress(asyncio.TimeoutError):
-                await asyncio.wait_for(self.results[msg_id].event.wait(), timeout)
+            try:
+                with contextlib.suppress(asyncio.TimeoutError):
+                    await asyncio.wait_for(
+                        self.results[msg_id].event.wait(), timeout
+                    )
 
-            result = self.results.pop(msg_id).value
+                result = self.results.pop(msg_id).value
+            except BaseException:
+                self.results.pop(msg_id, None)
+                raise
 
             if result is None:
                 raise TimeoutError("Request timed out")
