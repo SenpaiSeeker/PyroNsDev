@@ -24,43 +24,62 @@ from pyrogram import raw, utils, enums
 from pyrogram import types
 
 
-from pyrogram.errors import RPCError
+from pyrogram.errors import RPCError, TopicClosed
 
 
 async def _send_with_guest_join(client, rpc, peer, business_connection_id=None):
+    closed_topics = getattr(client, "_closed_topic_peers", None)
+    if closed_topics is None:
+        closed_topics = set()
+        client._closed_topic_peers = closed_topics
+
+    reply_to = getattr(rpc, "reply_to", None)
+    topic_key = (
+        utils.get_peer_id(peer),
+        getattr(reply_to, "reply_to_msg_id", None)
+        or getattr(reply_to, "top_msg_id", None),
+    )
+    if topic_key in closed_topics:
+        raise TopicClosed()
+
     try:
-        if business_connection_id:
-            return await client.invoke(
-                rpc, business_connection_id=business_connection_id
+        try:
+            if business_connection_id:
+                return await client.invoke(
+                    rpc, business_connection_id=business_connection_id
+                )
+            return await client.invoke(rpc)
+        except RPCError as e:
+            if "CHAT_GUEST_SEND_FORBIDDEN" not in str(e).upper():
+                raise
+            if not isinstance(peer, raw.types.InputPeerChannel):
+                raise
+            full = await client.invoke(
+                raw.functions.channels.GetFullChannel(channel=peer)
             )
-        return await client.invoke(rpc)
+            linked = getattr(
+                getattr(full, "full_chat", None), "linked_chat_id", None
+            )
+            if not linked:
+                raise
+            linked_peer = await client.resolve_peer(
+                utils.get_channel_id(linked)
+            )
+            if not isinstance(linked_peer, raw.types.InputPeerChannel):
+                raise
+            await client.invoke(
+                raw.functions.channels.JoinChannel(channel=linked_peer)
+            )
+            rpc.random_id = client.rnd_id()
+            if business_connection_id:
+                return await client.invoke(
+                    rpc, business_connection_id=business_connection_id
+                )
+            return await client.invoke(rpc)
     except RPCError as e:
-        if "CHAT_GUEST_SEND_FORBIDDEN" not in str(e).upper():
-            raise
-        if not isinstance(peer, raw.types.InputPeerChannel):
-            raise
-        full = await client.invoke(
-            raw.functions.channels.GetFullChannel(channel=peer)
-        )
-        linked = getattr(
-            getattr(full, "full_chat", None), "linked_chat_id", None
-        )
-        if not linked:
-            raise
-        linked_peer = await client.resolve_peer(
-            utils.get_channel_id(linked)
-        )
-        if not isinstance(linked_peer, raw.types.InputPeerChannel):
-            raise
-        await client.invoke(
-            raw.functions.channels.JoinChannel(channel=linked_peer)
-        )
-        rpc.random_id = client.rnd_id()
-        if business_connection_id:
-            return await client.invoke(
-                rpc, business_connection_id=business_connection_id
-            )
-        return await client.invoke(rpc)
+        if "TOPIC_CLOSED" in str(e).upper():
+            closed_topics.add(topic_key)
+        raise
 
 
 class SendMessage:

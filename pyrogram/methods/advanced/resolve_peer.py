@@ -18,6 +18,7 @@
 
 import logging
 import re
+import time
 from typing import Union
 
 import pyrogram
@@ -28,6 +29,28 @@ log = logging.getLogger(__name__)
 
 
 class ResolvePeer:
+
+    def _negative_peer_cached(self, peer_id):
+        cache = getattr(self, "_unresolvable_peers", None)
+        if cache is None:
+            cache = {}
+            self._unresolvable_peers = cache
+        expires_at = cache.get(peer_id)
+        if expires_at is None:
+            return False
+        if time.monotonic() < expires_at:
+            return True
+        del cache[peer_id]
+        return False
+
+    def _negative_peer_remember(self, peer_id):
+        cache = getattr(self, "_unresolvable_peers", None)
+        if cache is None:
+            cache = {}
+            self._unresolvable_peers = cache
+        if len(cache) > 10000:
+            cache.clear()
+        cache[peer_id] = time.monotonic() + 3600
 
     def _resolve_peer_from_message_cache(self, peer_id):
         """Stable fallback from Kurigram: build an InputPeer from a cached message.
@@ -230,6 +253,11 @@ class ResolvePeer:
                             return cached
                         raise PeerIdInvalid
 
+            if isinstance(peer_id, int) and self._negative_peer_cached(
+                peer_id
+            ):
+                raise PeerIdInvalid
+
             peer_type = utils.get_peer_type(peer_id)
 
             if peer_type == "user":
@@ -267,6 +295,7 @@ class ResolvePeer:
                     cached = self._resolve_peer_from_message_cache(peer_id)
                     if cached is not None:
                         return cached
+                    self._negative_peer_remember(peer_id)
                     raise
 
             try:
@@ -275,4 +304,5 @@ class ResolvePeer:
                 cached = self._resolve_peer_from_message_cache(peer_id)
                 if cached is not None:
                     return cached
+                self._negative_peer_remember(peer_id)
                 raise PeerIdInvalid
