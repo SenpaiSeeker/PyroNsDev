@@ -33,7 +33,10 @@ class ResolvePeer:
         """Stable fallback from Kurigram: build an InputPeer from a cached message.
 
         Used when the peer is missing from storage (e.g. a min channel received in
-        a dialog list) so pagination/autobcast does not silently stop.
+        a dialog list) so pagination/autobcast does not silently stop. Matches
+        either the message sender (returned as an InputPeer*FromMessage, so a
+        peer that only ever appears as a sender in some DC's min dialog still
+        resolves without a stored access hash) or the containing chat itself.
         """
         cache = getattr(self, "message_cache", None)
         if cache is None:
@@ -45,7 +48,7 @@ class ResolvePeer:
         if items is None:
             return None
 
-        for (_, _message_id), parsed_message in items.items():
+        for (_, message_id), parsed_message in items.items():
             if not parsed_message:
                 continue
 
@@ -57,19 +60,80 @@ class ResolvePeer:
             ):
                 continue
 
-            if getattr(chat, "id", None) != peer_id:
-                continue
-
             raw_message = getattr(parsed_message, "raw", None)
             if raw_message is None:
                 continue
 
             sender = parsed_message.from_user or parsed_message.sender_chat
-            if sender is None:
-                continue
 
             raw_chat = getattr(chat, "raw", None)
             access_hash = getattr(raw_chat, "access_hash", 0) or 0
+
+            if sender is not None:
+                if isinstance(peer_id, str):
+                    normalized = peer_id.lstrip("@").lower()
+                    sender_names = []
+                    if getattr(sender, "username", None):
+                        sender_names.append(sender.username.lower())
+                    for _u in getattr(sender, "usernames", None) or []:
+                        _n = getattr(_u, "username", None)
+                        if _n:
+                            sender_names.append(_n.lower())
+                    phone = getattr(sender, "phone_number", None)
+                    sender_matched = normalized in sender_names or bool(
+                        phone
+                        and re.sub(r"\D", "", phone)
+                        == re.sub(r"\D", "", peer_id)
+                    )
+                else:
+                    sender_matched = getattr(sender, "id", None) == peer_id
+
+                if sender_matched:
+                    raw_sender_id = utils.get_raw_peer_id(
+                        raw_message.from_id or raw_message.peer_id
+                    )
+
+                    if isinstance(raw_message.peer_id, raw.types.PeerUser):
+                        input_peer = raw.types.InputPeerUser(
+                            user_id=utils.get_raw_peer_id(
+                                raw_message.peer_id
+                            ),
+                            access_hash=access_hash,
+                        )
+                    elif isinstance(raw_message.peer_id, raw.types.PeerChat):
+                        input_peer = raw.types.InputPeerChat(
+                            chat_id=utils.get_raw_peer_id(
+                                raw_message.peer_id
+                            )
+                        )
+                    elif isinstance(raw_message.peer_id, raw.types.PeerChannel):
+                        input_peer = raw.types.InputPeerChannel(
+                            channel_id=utils.get_raw_peer_id(
+                                raw_message.peer_id
+                            ),
+                            access_hash=access_hash,
+                        )
+                    else:
+                        input_peer = None
+
+                    if input_peer is not None:
+                        if parsed_message.from_user:
+                            return raw.types.InputPeerUserFromMessage(
+                                peer=input_peer,
+                                msg_id=message_id,
+                                user_id=raw_sender_id,
+                            )
+                        return raw.types.InputPeerChannelFromMessage(
+                            peer=input_peer,
+                            msg_id=message_id,
+                            channel_id=raw_sender_id,
+                        )
+
+            if getattr(chat, "id", None) != peer_id:
+                continue
+
+            if sender is None:
+                continue
 
             if isinstance(raw_message.peer_id, raw.types.PeerUser):
                 sender_raw = getattr(sender, "raw", None)
@@ -140,11 +204,24 @@ class ResolvePeer:
                             )
                         )
 
-                        return await self.storage.get_peer_by_username(peer_id)
+                        try:
+                            return await self.storage.get_peer_by_username(
+                                peer_id
+                            )
+                        except KeyError:
+                            cached = self._resolve_peer_from_message_cache(
+                                peer_id
+                            )
+                            if cached is not None:
+                                return cached
+                            raise
                 else:
                     try:
                         return await self.storage.get_peer_by_phone_number(peer_id)
                     except KeyError:
+                        cached = self._resolve_peer_from_message_cache(peer_id)
+                        if cached is not None:
+                            return cached
                         raise PeerIdInvalid
 
             peer_type = utils.get_peer_type(peer_id)

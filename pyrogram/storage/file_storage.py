@@ -49,6 +49,23 @@ class FileStorage(SQLiteStorage):
 
             version += 1
 
+        if version == 3:
+            with self.conn:
+                self.conn.execute(
+                    "CREATE TABLE IF NOT EXISTS usernames "
+                    "(id INTEGER, username TEXT)"
+                )
+                self.conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_usernames_id "
+                    "ON usernames (id)"
+                )
+                self.conn.execute(
+                    "CREATE INDEX IF NOT EXISTS idx_usernames_username "
+                    "ON usernames (username)"
+                )
+
+            version += 1
+
         self.version(version)
 
     async def open(self):

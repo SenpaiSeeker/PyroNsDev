@@ -56,6 +56,15 @@ CREATE INDEX idx_peers_id ON peers (id);
 CREATE INDEX idx_peers_username ON peers (username);
 CREATE INDEX idx_peers_phone_number ON peers (phone_number);
 
+CREATE TABLE usernames
+(
+    id       INTEGER,
+    username TEXT
+);
+
+CREATE INDEX idx_usernames_id ON usernames (id);
+CREATE INDEX idx_usernames_username ON usernames (username);
+
 CREATE TRIGGER trg_peers_last_update_on
     AFTER UPDATE
     ON peers
@@ -79,7 +88,7 @@ def get_input_peer(peer_id: int, access_hash: int, peer_type: str):
             chat_id=-peer_id
         )
 
-    if peer_type in ["channel", "supergroup"]:
+    if peer_type in ["channel", "supergroup", "forum", "direct", "community"]:
         return raw.types.InputPeerChannel(
             channel_id=utils.get_channel_id(peer_id),
             access_hash=access_hash
@@ -89,7 +98,7 @@ def get_input_peer(peer_id: int, access_hash: int, peer_type: str):
 
 
 class SQLiteStorage(Storage):
-    VERSION = 3
+    VERSION = 4
     USERNAME_TTL = 8 * 60 * 60
 
     def __init__(self, name: str):
@@ -124,12 +133,54 @@ class SQLiteStorage(Storage):
     async def delete(self):
         raise NotImplementedError
 
-    async def update_peers(self, peers: List[Tuple[int, int, str, str, str]]):
-        self.conn.executemany(
-            "REPLACE INTO peers (id, access_hash, type, username, phone_number)"
-            "VALUES (?, ?, ?, ?, ?)",
-            peers
-        )
+    async def update_peers(self, peers: List[Tuple]):
+        rows = []
+        username_rows = []
+        ids_with_usernames = set()
+
+        for peer in peers:
+            peer_id, access_hash, peer_type, username, phone_number = peer[:5]
+            rows.append(
+                (peer_id, access_hash, peer_type, username, phone_number)
+            )
+
+            names = peer[5] if len(peer) > 5 else None
+            if names is None and username:
+                names = [username]
+
+            for name in names or []:
+                if name:
+                    username_rows.append((peer_id, name.lower()))
+                    ids_with_usernames.add(peer_id)
+
+        if rows:
+            self.conn.executemany(
+                "INSERT INTO peers (id, access_hash, type, username, phone_number) "
+                "VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(id) DO UPDATE SET "
+                "access_hash = CASE "
+                "WHEN excluded.access_hash IS NULL OR excluded.access_hash = 0 "
+                "THEN peers.access_hash ELSE excluded.access_hash END, "
+                "type = excluded.type, "
+                "username = COALESCE(NULLIF(excluded.username, ''), peers.username), "
+                "phone_number = COALESCE(NULLIF(excluded.phone_number, ''), peers.phone_number)",
+                rows,
+            )
+
+        if username_rows:
+            placeholders = ", ".join("?" for _ in ids_with_usernames)
+            try:
+                with self.conn:
+                    self.conn.execute(
+                        f"DELETE FROM usernames WHERE id IN ({placeholders})",
+                        tuple(ids_with_usernames),
+                    )
+                    self.conn.executemany(
+                        "REPLACE INTO usernames (id, username) VALUES (?, ?)",
+                        username_rows,
+                    )
+            except sqlite3.OperationalError:
+                pass
 
     async def get_peer_by_id(self, peer_id: int):
         r = self.conn.execute(
@@ -143,11 +194,25 @@ class SQLiteStorage(Storage):
         return get_input_peer(*r)
 
     async def get_peer_by_username(self, username: str):
-        r = self.conn.execute(
-            "SELECT id, access_hash, type, last_update_on FROM peers WHERE username = ?"
-            "ORDER BY last_update_on DESC",
-            (username,)
-        ).fetchone()
+        r = None
+
+        try:
+            r = self.conn.execute(
+                "SELECT p.id, p.access_hash, p.type, p.last_update_on "
+                "FROM peers p JOIN usernames u ON p.id = u.id "
+                "WHERE u.username = ? "
+                "ORDER BY p.last_update_on DESC",
+                (username,),
+            ).fetchone()
+        except sqlite3.OperationalError:
+            r = None
+
+        if r is None:
+            r = self.conn.execute(
+                "SELECT id, access_hash, type, last_update_on FROM peers WHERE username = ?"
+                "ORDER BY last_update_on DESC",
+                (username,)
+            ).fetchone()
 
         if r is None:
             raise KeyError(f"Username not found: {username}")
