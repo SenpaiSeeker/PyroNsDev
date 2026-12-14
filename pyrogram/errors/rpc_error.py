@@ -75,35 +75,42 @@ class RPCError(Exception):
             )
 
         error_id = re.sub(r"_\d+", "_X", error_message)
-
-        if error_id not in exceptions[error_code]:
-            for code_map in exceptions.values():
-                if error_id in code_map:
-                    raise getattr(
-                        import_module("pyrogram.errors"),
-                        code_map[error_id]
-                    )(value=f"[{error_code} {error_message}]",
-                      rpc_name=rpc_name,
-                      is_unknown=False,
-                      is_signed=is_signed)
-
-            raise getattr(
-                import_module("pyrogram.errors"),
-                exceptions[error_code]["_"]
-            )(value=f"[{error_code} {error_message}]",
-              rpc_name=rpc_name,
-              is_unknown=True,
-              is_signed=is_signed)
+        candidates = [error_id]
+        if error_id.endswith("_X"):
+            candidates.append(error_id[:-2])
+        else:
+            candidates.append(error_id + "_X")
 
         value = re.search(r"_(\d+)", error_message)
         value = value.group(1) if value is not None else value
 
+        for candidate in candidates:
+            if candidate in exceptions[error_code]:
+                raise getattr(
+                    import_module("pyrogram.errors"),
+                    exceptions[error_code][candidate]
+                )(value=value,
+                  rpc_name=rpc_name,
+                  is_unknown=False,
+                  is_signed=is_signed)
+
+        for code_map in exceptions.values():
+            for candidate in candidates:
+                if candidate in code_map:
+                    raise getattr(
+                        import_module("pyrogram.errors"),
+                        code_map[candidate]
+                    )(value=value,
+                      rpc_name=rpc_name,
+                      is_unknown=False,
+                      is_signed=is_signed)
+
         raise getattr(
             import_module("pyrogram.errors"),
-            exceptions[error_code][error_id]
-        )(value=value,
+            exceptions[error_code]["_"]
+        )(value=f"[{error_code} {error_message}]",
           rpc_name=rpc_name,
-          is_unknown=False,
+          is_unknown=True,
           is_signed=is_signed)
 
 

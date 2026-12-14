@@ -25,6 +25,7 @@ import platform
 import re
 import shutil
 import sys
+import time
 from concurrent.futures.thread import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from hashlib import sha256
@@ -738,7 +739,26 @@ class Client(Methods):
                 if isinstance(update, raw.types.UpdateNewChannelMessage) and is_min:
                     message = update.message
 
+                    recent_diff = False
                     if not isinstance(message, raw.types.MessageEmpty):
+                        diff_last = getattr(
+                            self, "_channel_diff_last", None
+                        )
+                        if diff_last is None:
+                            diff_last = {}
+                            self._channel_diff_last = diff_last
+                        now_mono = time.monotonic()
+                        if now_mono - diff_last.get(channel_id, 0) < 5:
+                            recent_diff = True
+                        else:
+                            if len(diff_last) > 10000:
+                                diff_last.clear()
+                            diff_last[channel_id] = now_mono
+
+                    if (
+                        not isinstance(message, raw.types.MessageEmpty)
+                        and not recent_diff
+                    ):
                         try:
                             resolved_channel = await self.resolve_peer(
                                 utils.get_channel_id(channel_id)
