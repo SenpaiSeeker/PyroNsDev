@@ -17,6 +17,7 @@
 #  along with Pyrogram.  If not, see <http://www.gnu.org/licenses/>.
 
 import html
+import time
 from datetime import datetime
 from typing import List, Optional
 
@@ -251,9 +252,66 @@ class User(Object, Update):
         )
 
     @staticmethod
+    def _user_cache_get(client, key):
+        cache = getattr(client, "_parsed_user_cache", None)
+        if cache is None:
+            return None
+        entry = cache.get(key)
+        if entry is None:
+            return None
+        if entry[0] <= time.monotonic():
+            del cache[key]
+            return None
+        return entry[1]
+
+    @staticmethod
+    def _user_cache_put(client, key, value):
+        cache = getattr(client, "_parsed_user_cache", None)
+        if cache is None:
+            cache = {}
+            try:
+                client._parsed_user_cache = cache
+            except Exception:
+                return
+        if len(cache) > 5000:
+            cache.clear()
+        cache[key] = (time.monotonic() + 300, value)
+
+    @staticmethod
     def _parse(client, user: "raw.base.User") -> Optional["User"]:
         if user is None or isinstance(user, raw.types.UserEmpty):
             return None
+
+        status = getattr(user, "status", None)
+        key = (
+            "user", user.id, user.access_hash, user.first_name,
+            user.last_name, user.username,
+            tuple(
+                (u.username, u.editable)
+                for u in getattr(user, "usernames", None) or ()
+            ),
+            getattr(user, "bot_active_users", None),
+            user.phone, user.bot, user.verified, user.premium,
+            user.contact, user.mutual_contact, user.deleted, user.is_self,
+            user.scam, user.fake, user.support, user.restricted,
+            user.contact_require_premium,
+            (
+                getattr(getattr(user, "photo", None), "photo_id", None)
+                or getattr(getattr(user, "photo", None), "id", None)
+            ),
+            type(status).__name__,
+            getattr(status, "expires", None),
+            getattr(status, "was_online", None),
+            user.lang_code,
+            len(getattr(user, "restriction_reason", None) or ()),
+            getattr(user, "bot_verification_icon", None),
+            type(getattr(user, "emoji_status", None)).__name__,
+            getattr(getattr(user, "emoji_status", None), "document_id", None),
+        )
+        cached = User._user_cache_get(client, key)
+        if cached is not None:
+            return cached
+
         user_name = user.username
         active_usernames = getattr(user, "usernames", [])
         active_users = getattr(user, "bot_active_users", None)
@@ -271,7 +329,7 @@ class User(Object, Update):
         
         frozen_icon = getattr(user, "bot_verification_icon", None)
 
-        return User(
+        result = User(
             id=user.id,
             is_self=user.is_self,
             is_contact=user.contact,
@@ -303,6 +361,8 @@ class User(Object, Update):
             frozen_icon=frozen_icon,
             client=client
         )
+        User._user_cache_put(client, key, result)
+        return result
 
     @staticmethod
     def _parse_status(user_status: "raw.base.UserStatus", is_bot: bool = False):

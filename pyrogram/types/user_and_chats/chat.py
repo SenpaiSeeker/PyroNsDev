@@ -16,6 +16,7 @@
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with Pyrogram.  If not, see <http://www.gnu.org/licenses/>.
 
+import time
 from datetime import datetime
 from typing import Union, List, Optional, AsyncGenerator, BinaryIO
 
@@ -271,12 +272,55 @@ class Chat(Object):
         return " ".join(filter(None, [self.first_name, self.last_name])) or None
 
     @staticmethod
+    def _photo_key(photo):
+        photo_id = getattr(photo, "photo_id", None)
+        return photo_id if photo_id is not None else getattr(photo, "id", None)
+
+    @staticmethod
+    def _chat_cache_get(client, key):
+        cache = getattr(client, "_parsed_chat_cache", None)
+        if cache is None:
+            return None
+        entry = cache.get(key)
+        if entry is None:
+            return None
+        if entry[0] <= time.monotonic():
+            del cache[key]
+            return None
+        return entry[1]
+
+    @staticmethod
+    def _chat_cache_put(client, key, value):
+        cache = getattr(client, "_parsed_chat_cache", None)
+        if cache is None:
+            cache = {}
+            try:
+                client._parsed_chat_cache = cache
+            except Exception:
+                return
+        if len(cache) > 5000:
+            cache.clear()
+        cache[key] = (time.monotonic() + 300, value)
+
+    @staticmethod
     def _parse_user_chat(client, user: raw.types.User) -> "Chat":
         if user is None or isinstance(user, raw.types.UserEmpty):
             return None
         peer_id = user.id
 
-        return Chat(
+        key = (
+            "user", peer_id, user.access_hash, user.first_name,
+            user.last_name, user.username,
+            tuple((u.username, u.editable) for u in user.usernames or ()),
+            Chat._photo_key(getattr(user, "photo", None)),
+            user.bot, getattr(user, "verified", None),
+            len(getattr(user, "restriction_reason", None) or ()),
+        )
+        cached = Chat._chat_cache_get(client, key)
+        if cached is not None:
+            return cached
+
+        result = Chat(
             id=peer_id,
             type=enums.ChatType.BOT if user.bot else enums.ChatType.PRIVATE,
             is_verified=getattr(user, "verified", None),
@@ -295,6 +339,8 @@ class Chat(Object):
             profile_color=types.ChatColor._parse_profile_color(getattr(user, "profile_color", None)),
             client=client
         )
+        Chat._chat_cache_put(client, key, result)
+        return result
 
     @staticmethod
     def _parse_chat_chat(client, chat: raw.types.Chat) -> "Chat":
@@ -304,7 +350,19 @@ class Chat(Object):
         usernames = getattr(chat, "usernames", [])
         admin_rights = getattr(chat, "admin_rights", None)
 
-        return Chat(
+        key = (
+            "basic", peer_id, chat.title,
+            tuple((u.username, u.editable) for u in usernames or ()),
+            Chat._photo_key(getattr(chat, "photo", None)),
+            getattr(chat, "participants_count", None),
+            bool(admin_rights), getattr(chat, "deactivated", None),
+            getattr(chat, "noforwards", None),
+        )
+        cached = Chat._chat_cache_get(client, key)
+        if cached is not None:
+            return cached
+
+        result = Chat(
             id=peer_id,
             type=enums.ChatType.GROUP,
             title=chat.title,
@@ -319,6 +377,8 @@ class Chat(Object):
             has_protected_content=getattr(chat, "noforwards", None),
             client=client
         )
+        Chat._chat_cache_put(client, key, result)
+        return result
 
     @staticmethod
     def _parse_channel_chat(client, channel: raw.types.Channel) -> "Chat":
@@ -329,7 +389,22 @@ class Chat(Object):
         usernames = getattr(channel, "usernames", [])
         admin_rights = getattr(channel, "admin_rights", None)
 
-        return Chat(
+        key = (
+            "chan", peer_id, getattr(channel, "access_hash", None),
+            channel.title, getattr(channel, "username", None),
+            tuple((u.username, u.editable) for u in usernames or ()),
+            Chat._photo_key(getattr(channel, "photo", None)),
+            getattr(channel, "megagroup", None),
+            getattr(channel, "forum", None),
+            getattr(channel, "verified", None),
+            getattr(channel, "participants_count", None),
+            len(restriction_reason or ()),
+        )
+        cached = Chat._chat_cache_get(client, key)
+        if cached is not None:
+            return cached
+
+        result = Chat(
             id=peer_id,
             type=enums.ChatType.SUPERGROUP if getattr(channel, "megagroup", None) else enums.ChatType.CHANNEL,
             is_forum=getattr(channel, "forum", None),
@@ -354,6 +429,8 @@ class Chat(Object):
             reply_color=types.ChatColor._parse(getattr(channel, "color", None)),
             client=client
         )
+        Chat._chat_cache_put(client, key, result)
+        return result
 
     @staticmethod
     def _parse(
