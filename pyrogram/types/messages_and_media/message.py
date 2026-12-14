@@ -18,6 +18,7 @@
 
 import logging
 import asyncio
+import time
 from datetime import datetime
 from functools import partial
 from typing import List, Match, Union, BinaryIO, Optional, Callable
@@ -1091,10 +1092,30 @@ class Message(Object, Update):
                             key = (parsed_message.chat.id, parsed_message.reply_to_message_id)
                             reply_to_params = {'chat_id': key[0], 'reply_to_message_ids': message.id}
 
+                        failures = getattr(
+                            client, "_reply_fetch_failures", None
+                        )
+                        if failures is None:
+                            failures = {}
+                            try:
+                                client._reply_fetch_failures = failures
+                            except Exception:
+                                pass
+
+                        if len(failures) > 10000:
+                            now = time.monotonic()
+                            for stale_key in [
+                                k for k, v in failures.items() if v <= now
+                            ]:
+                                del failures[stale_key]
+
                         try:
                             reply_to_message = client.message_cache[key]
 
-                            if not reply_to_message:
+                            if (
+                                not reply_to_message
+                                and failures.get(key, 0) <= time.monotonic()
+                            ):
                                 try:
                                     reply_to_message = await client.get_messages(
                                         replies=replies - 1,
@@ -1112,17 +1133,21 @@ class Message(Object, Update):
                                         ChannelInvalid,
                                         PeerIdInvalid,
                                     ):
-                                        pass
+                                        failures[key] = (
+                                            time.monotonic() + 600
+                                        )
                                 except (
                                     ChannelPrivate,
                                     ChannelInvalid,
                                     PeerIdInvalid,
                                 ):
-                                    pass
+                                    failures[key] = (
+                                        time.monotonic() + 600
+                                    )
                             if reply_to_message and not reply_to_message.forum_topic_created:
                                 parsed_message.reply_to_message = reply_to_message
                         except MessageIdsEmpty:
-                            pass
+                            failures[key] = time.monotonic() + 600
                     elif parsed_message.reply_to_story_id:
                         try:
                             reply_to_story = await client.get_stories(

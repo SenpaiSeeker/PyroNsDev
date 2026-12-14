@@ -684,7 +684,29 @@ class Client(Methods):
 
             parsed_peers.append((peer_id, access_hash, peer_type, username, phone_number, usernames))
 
-        await self.storage.update_peers(parsed_peers)
+        peer_state = getattr(self, "_peer_state_cache", None)
+        if peer_state is None:
+            peer_state = {}
+            self._peer_state_cache = peer_state
+
+        if len(peer_state) > 200000:
+            peer_state.clear()
+
+        fresh_peers = []
+        for row in parsed_peers:
+            signature = (
+                row[1],
+                row[2],
+                row[3],
+                row[4],
+                tuple(row[5] or ()),
+            )
+            if peer_state.get(row[0]) != signature:
+                peer_state[row[0]] = signature
+                fresh_peers.append(row)
+
+        if fresh_peers:
+            await self.storage.update_peers(fresh_peers)
 
         return is_min
     

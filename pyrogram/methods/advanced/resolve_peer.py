@@ -71,7 +71,7 @@ class ResolvePeer:
         if items is None:
             return None
 
-        for (_, message_id), parsed_message in items.items():
+        for (_, message_id), parsed_message in list(items.items())[-300:]:
             if not parsed_message:
                 continue
 
