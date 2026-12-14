@@ -33,18 +33,65 @@ class MemoryStorage(SQLiteStorage):
 
         self.session_string = session_string
 
+    @staticmethod
+    def _normalize_session_string(session_string: str) -> str:
+        if not isinstance(session_string, str):
+            raise ValueError("Invalid session string: not a string.")
+
+        cleaned = session_string.strip().strip("\"'").strip()
+        cleaned = "".join(cleaned.split())
+        cleaned = cleaned.rstrip("=")
+
+        if not cleaned:
+            raise ValueError("Invalid session string: empty.")
+
+        allowed = (
+            "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+            "abcdefghijklmnopqrstuvwxyz"
+            "0123456789-_+/"
+        )
+        invalid = sorted({c for c in cleaned if c not in allowed})
+        if invalid:
+            raise ValueError(
+                "Invalid session string: unexpected characters "
+                f"{''.join(invalid[:8])!r}."
+            )
+
+        try:
+            raw = base64.urlsafe_b64decode(
+                cleaned + "=" * (-len(cleaned) % 4)
+            )
+        except Exception as e:
+            raise ValueError(
+                f"Invalid session string: {e} "
+                "(truncated or corrupted; re-login required)."
+            ) from e
+
+        if len(raw) not in (263, 267, 271):
+            raise ValueError(
+                "Invalid session string: decoded "
+                f"{len(raw)} bytes, expected 271 "
+                "(truncated or corrupted; re-login required)."
+            )
+
+        return cleaned
+
     async def open(self):
         self.conn = await aiosqlite.connect(":memory:")
         await self.create()
 
         if self.session_string:
-            # Old format
-            if len(self.session_string) in [self.SESSION_STRING_SIZE, self.SESSION_STRING_SIZE_64]:
+            normalized = self._normalize_session_string(self.session_string)
+            raw = base64.urlsafe_b64decode(
+                normalized + "=" * (-len(normalized) % 4)
+            )
+
+            if len(raw) in (263, 267):
                 dc_id, test_mode, auth_key, user_id, is_bot = struct.unpack(
-                    (self.OLD_SESSION_STRING_FORMAT
-                     if len(self.session_string) == self.SESSION_STRING_SIZE else
-                     self.OLD_SESSION_STRING_FORMAT_64),
-                    base64.urlsafe_b64decode(self.session_string + "=" * (-len(self.session_string) % 4))
+                    self.OLD_SESSION_STRING_FORMAT
+                    if len(raw) == 263
+                    else self.OLD_SESSION_STRING_FORMAT_64,
+                    raw,
                 )
 
                 await self.dc_id(dc_id)
@@ -59,7 +106,7 @@ class MemoryStorage(SQLiteStorage):
 
             dc_id, api_id, test_mode, auth_key, user_id, is_bot = struct.unpack(
                 self.SESSION_STRING_FORMAT,
-                base64.urlsafe_b64decode(self.session_string + "=" * (-len(self.session_string) % 4))
+                raw,
             )
 
             await self.dc_id(dc_id)
