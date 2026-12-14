@@ -42,9 +42,15 @@ class Vector(bytes, TLObject):
     @classmethod
     def read(cls, data: BytesIO, t: Any = None, *args: Any) -> List:
         count = Int.read(data)
-        left = len(data.read())
+        try:
+            pos = data.tell()
+            data.seek(0, 2)
+            left = data.tell() - pos
+            data.seek(pos)
+        except (AttributeError, OSError, ValueError):
+            left = len(data.read())
+            data.seek(-left, 1)
         size = (left / count) if count else 0
-        data.seek(-left, 1)
 
         return List(
             t.read(data) if t
