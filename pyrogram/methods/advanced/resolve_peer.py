@@ -243,7 +243,7 @@ class ResolvePeer:
                             )
                             if cached is not None:
                                 return cached
-                            raise
+                            raise PeerIdInvalid
                 else:
                     try:
                         return await self.storage.get_peer_by_phone_number(peer_id)

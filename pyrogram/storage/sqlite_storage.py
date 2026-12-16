@@ -265,7 +265,7 @@ class SQLiteStorage(Storage):
             raise KeyError(f"Username not found: {username}")
 
         if abs(time.time() - r[3]) > self.USERNAME_TTL:
-            raise KeyError(f"Username expired: {username}")
+            raise KeyError(f"Username not found: {username}")
 
         return get_input_peer(*r[:3])
 
