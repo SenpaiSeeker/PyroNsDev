@@ -227,7 +227,7 @@ class ResolvePeer:
                     try:
                         return await self.storage.get_peer_by_username(peer_id)
                     except KeyError:
-                        await self.invoke(
+                        resolved = await self.invoke(
                             raw.functions.contacts.ResolveUsername(
                                 username=peer_id
                             )
@@ -238,12 +238,30 @@ class ResolvePeer:
                                 peer_id
                             )
                         except KeyError:
-                            cached = self._resolve_peer_from_message_cache(
-                                peer_id
+                            await self.fetch_peers(
+                                getattr(resolved, "users", None) or [],
+                                force=True,
                             )
-                            if cached is not None:
-                                return cached
-                            raise PeerIdInvalid
+                            await self.fetch_peers(
+                                getattr(resolved, "chats", None) or [],
+                                force=True,
+                            )
+
+                            try:
+                                return (
+                                    await self.storage.get_peer_by_username(
+                                        peer_id
+                                    )
+                                )
+                            except KeyError:
+                                cached = (
+                                    self._resolve_peer_from_message_cache(
+                                        peer_id
+                                    )
+                                )
+                                if cached is not None:
+                                    return cached
+                                raise PeerIdInvalid
                 else:
                     try:
                         return await self.storage.get_peer_by_phone_number(peer_id)

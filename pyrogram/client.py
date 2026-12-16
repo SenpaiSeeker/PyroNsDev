@@ -636,7 +636,11 @@ class Client(Methods):
         return sent
 
 
-    async def fetch_peers(self, peers: List[Union[raw.types.User, raw.types.Chat, raw.types.Channel]]) -> bool:
+    async def fetch_peers(
+        self,
+        peers: List[Union[raw.types.User, raw.types.Chat, raw.types.Channel]],
+        force: bool = False,
+    ) -> bool:
         is_min = False
         parsed_peers = []
 
@@ -702,7 +706,7 @@ class Client(Methods):
                 row[4],
                 tuple(row[5] or ()),
             )
-            if peer_state.get(row[0]) != signature:
+            if force or peer_state.get(row[0]) != signature:
                 peer_state[row[0]] = signature
                 fresh_peers.append(row)
 
