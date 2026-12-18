@@ -16,14 +16,16 @@
 #  You should have received a copy of the GNU Lesser General Public License
 #  along with Pyrogram.  If not, see <http://www.gnu.org/licenses/>.
 
+import logging
 import re
-from datetime import datetime
 from importlib import import_module
 from typing import Type, Union
 
 from pyrogram import raw
 from pyrogram.raw.core import TLObject
 from .exceptions.all import exceptions
+
+log = logging.getLogger(__name__)
 
 
 class RPCError(Exception):
@@ -53,8 +55,11 @@ class RPCError(Exception):
             self.value = value
 
         if is_unknown:
-            with open("unknown_errors.txt", "a", encoding="utf-8") as f:
-                f.write(f"{datetime.now()}\t{value}\t{rpc_name}\n")
+            log.error(
+                "Unmapped RPC error: %s (caused by %s)",
+                value,
+                rpc_name or "unknown request"
+            )
 
     @staticmethod
     def raise_it(rpc_error: "raw.types.RpcError", rpc_type: Type[TLObject]):
