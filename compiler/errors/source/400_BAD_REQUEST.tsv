@@ -506,3 +506,4 @@ BOOST_NOT_MODIFIED	You're already boosting the specified channel.
 PAYMENT_REQUIRED	The payment is required
 BOOST_PEER_INVALID	The specified `boost_peer` is invalid.
 STARS_AMOUNT_INVALID	The specified `amount` is invalid.
+FROZEN_PARTICIPANT_MISSING	The current account is frozen, and cannot access the specified peer
