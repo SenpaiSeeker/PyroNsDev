@@ -28,6 +28,7 @@ class GetStories:
         self: "pyrogram.Client",
         chat_id: Union[int, str],
         story_ids: Union[int, Iterable[int]],
+        sleep_threshold: float = None,
     ) -> "types.Stories":
         """Get stories by id.
 
@@ -64,7 +65,8 @@ class GetStories:
             raw.functions.stories.GetStoriesByID(
                 peer=peer,
                 id=ids
-            )
+            ),
+            sleep_threshold=sleep_threshold
         )
 
         stories = []

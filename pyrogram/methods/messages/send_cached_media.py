@@ -28,6 +28,9 @@ from pyrogram.errors import RPCError, TopicClosed
 
 
 async def _send_with_guest_join(client, rpc, peer, business_connection_id=None):
+    if not getattr(client, "auto_join_linked_chat", False):
+        return await client.invoke(rpc)
+
     closed_topics = getattr(client, "_closed_topic_peers", None)
     if closed_topics is None:
         closed_topics = set()

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 from typing import TYPE_CHECKING
 
 from pyrogram.session.internals import DataCenter
@@ -34,6 +35,8 @@ log = logging.getLogger(__name__)
 
 class Connection:
     MAX_CONNECTION_ATTEMPTS = 3
+    RETRY_BASE_DELAY = 1.0
+    RETRY_MAX_DELAY = 5.0
 
     def __init__(
         self,
@@ -64,7 +67,12 @@ class Connection:
             except OSError as e:
                 log.warning("Unable to connect due to network issues: %s", e)
                 await self.protocol.close()
-                await asyncio.sleep(1)
+                delay = min(
+                    Connection.RETRY_MAX_DELAY,
+                    Connection.RETRY_BASE_DELAY * (2 ** i),
+                )
+                delay += random.uniform(0.0, delay * 0.25)
+                await asyncio.sleep(delay)
             else:
                 log.info(
                     "Connected! %s DC%s%s - IPv%s",

@@ -33,6 +33,7 @@ from types import SimpleNamespace
 import pyrogram
 from pyrogram import raw, enums
 from pyrogram import types
+from pyrogram.errors import FloodPremiumWait, FloodWait
 from pyrogram.file_id import FileId, FileType, PHOTO_TYPES, DOCUMENT_TYPES
 
 PyromodConfig = SimpleNamespace(
@@ -197,30 +198,35 @@ async def parse_messages(
                 for value in messages_with_replies.values()
             )
             reply_messages: List[pyrogram.types.Message] = []
-            if is_all_within_chat:
-                # fast path: fetch all messages within the same chat
-                reply_messages = await client.get_messages(
-                    chat_id,
-                    reply_to_message_ids=messages_with_replies.keys(),
-                    replies=replies - 1
-                )
-            else:
-                # slow path: fetch all messages individually
-                for target_reply_to in messages_with_replies.values():
-                    to_be_added_msg = None
-                    the_chat_id = chat_id
-                    if target_reply_to.reply_to_peer_id:
-                        the_chat_id = get_channel_id(target_reply_to.reply_to_peer_id.channel_id)
-                    to_be_added_msg = await client.get_messages(
-                        chat_id=the_chat_id,
-                        message_ids=target_reply_to.reply_to_msg_id,
-                        replies=replies - 1
+            try:
+                if is_all_within_chat:
+                    # fast path: fetch all messages within the same chat
+                    reply_messages = await client.get_messages(
+                        chat_id,
+                        reply_to_message_ids=messages_with_replies.keys(),
+                        replies=replies - 1,
+                        sleep_threshold=0
                     )
-                    if isinstance(to_be_added_msg, list):
-                        for current_to_be_added in to_be_added_msg:
-                            reply_messages.append(current_to_be_added)
-                    elif to_be_added_msg:
-                        reply_messages.append(to_be_added_msg)
+                else:
+                    # slow path: fetch all messages individually
+                    for target_reply_to in messages_with_replies.values():
+                        to_be_added_msg = None
+                        the_chat_id = chat_id
+                        if target_reply_to.reply_to_peer_id:
+                            the_chat_id = get_channel_id(target_reply_to.reply_to_peer_id.channel_id)
+                        to_be_added_msg = await client.get_messages(
+                            chat_id=the_chat_id,
+                            message_ids=target_reply_to.reply_to_msg_id,
+                            replies=replies - 1,
+                            sleep_threshold=0
+                        )
+                        if isinstance(to_be_added_msg, list):
+                            for current_to_be_added in to_be_added_msg:
+                                reply_messages.append(current_to_be_added)
+                        elif to_be_added_msg:
+                            reply_messages.append(to_be_added_msg)
+            except (FloodWait, FloodPremiumWait):
+                reply_messages = []
 
             for message in parsed_messages:
                 reply_to = messages_with_replies.get(message.id, None)
@@ -246,10 +252,14 @@ async def parse_messages(
 
             reply_messages = {}
             for msg_id in message_reply_to_story:
-                reply_messages[msg_id] = await client.get_stories(
-                    message_reply_to_story[msg_id]['user_id'],
-                    message_reply_to_story[msg_id]['story_id']
-                )
+                try:
+                    reply_messages[msg_id] = await client.get_stories(
+                        message_reply_to_story[msg_id]['user_id'],
+                        message_reply_to_story[msg_id]['story_id'],
+                        sleep_threshold=0
+                    )
+                except (FloodWait, FloodPremiumWait):
+                    continue
 
             for message in parsed_messages:
                 if message.id in reply_messages:

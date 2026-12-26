@@ -36,7 +36,8 @@ class GetMessages:
         chat_id: Union[int, str],
         message_ids: Union[int, Iterable[int]] = None,
         reply_to_message_ids: Union[int, Iterable[int]] = None,
-        replies: int = 1
+        replies: int = 1,
+        sleep_threshold: float = None
     ) -> Union["types.Message", List["types.Message"]]:
         """Get one or more messages from a chat by using message identifiers.
 
@@ -112,7 +113,7 @@ class GetMessages:
         else:
             rpc = raw.functions.messages.GetMessages(id=ids)
 
-        r = await self.invoke(rpc, sleep_threshold=-1)
+        r = await self.invoke(rpc, sleep_threshold=sleep_threshold)
 
         messages = await utils.parse_messages(self, r, replies=replies)
 

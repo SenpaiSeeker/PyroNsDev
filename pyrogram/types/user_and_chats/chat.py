@@ -22,6 +22,7 @@ from typing import Union, List, Optional, AsyncGenerator, BinaryIO
 
 import pyrogram
 from pyrogram import raw, enums, types, utils
+from pyrogram.errors import FloodWait, FloodPremiumWait
 from ..object import Object
 from ..pyromod import ListenerTypes
 
@@ -329,11 +330,11 @@ class Chat(Object):
             is_fake=getattr(user, "fake", None),
             is_support=getattr(user, "support", None),
             username=user.username,
-            usernames=types.List([types.Username._parse(r) for r in user.usernames]) or None,
+            usernames=types.List([types.Username._parse(r) for r in (user.usernames or [])]) or None,
             first_name=user.first_name,
             last_name=user.last_name,
             photo=types.ChatPhoto._parse(client, user.photo, peer_id, user.access_hash),
-            restrictions=types.List([types.Restriction._parse(r) for r in user.restriction_reason]) or None,
+            restrictions=types.List([types.Restriction._parse(r) for r in (user.restriction_reason or [])]) or None,
             dc_id=getattr(getattr(user, "photo", None), "dc_id", None),
             reply_color=types.ChatColor._parse(getattr(user, "color", None)),
             profile_color=types.ChatColor._parse_profile_color(getattr(user, "profile_color", None)),
@@ -347,7 +348,7 @@ class Chat(Object):
         if chat is None or isinstance(chat, raw.types.ChatEmpty):
             return None
         peer_id = -chat.id
-        usernames = getattr(chat, "usernames", [])
+        usernames = getattr(chat, "usernames", None) or []
         admin_rights = getattr(chat, "admin_rights", None)
 
         key = (
@@ -385,8 +386,8 @@ class Chat(Object):
         if channel is None:
             return None
         peer_id = utils.get_channel_id(channel.id)
-        restriction_reason = getattr(channel, "restriction_reason", [])
-        usernames = getattr(channel, "usernames", [])
+        restriction_reason = getattr(channel, "restriction_reason", None) or []
+        usernames = getattr(channel, "usernames", None) or []
         admin_rights = getattr(channel, "admin_rights", None)
 
         key = (
@@ -421,7 +422,7 @@ class Chat(Object):
             usernames=types.List([types.Username._parse(r) for r in usernames]) or None,
             photo=types.ChatPhoto._parse(client, getattr(channel, "photo", None), peer_id,
                                          getattr(channel, "access_hash", 0)),
-            restrictions=types.List([types.Restriction._parse(r) for r in restriction_reason]) or None,
+            restrictions=types.List([types.Restriction._parse(r) for r in (restriction_reason or [])]) or None,
             permissions=types.ChatPermissions._parse(getattr(channel, "default_banned_rights", None)),
             members_count=getattr(channel, "participants_count", None),
             dc_id=getattr(getattr(channel, "photo", None), "dc_id", None),
@@ -474,10 +475,14 @@ class Chat(Object):
             parsed_chat.bio = full_user.about
 
             if full_user.pinned_msg_id:
-                parsed_chat.pinned_message = await client.get_messages(
-                    parsed_chat.id,
-                    message_ids=full_user.pinned_msg_id
-                )
+                try:
+                    parsed_chat.pinned_message = await client.get_messages(
+                        parsed_chat.id,
+                        message_ids=full_user.pinned_msg_id,
+                        sleep_threshold=0
+                    )
+                except (FloodWait, FloodPremiumWait):
+                    pass
         else:
             full_chat = chat_full.full_chat
             chat_raw = chats[full_chat.id]
@@ -513,10 +518,14 @@ class Chat(Object):
                     parsed_chat.send_as_chat = Chat._parse_chat(client, send_as_raw)
 
             if full_chat.pinned_msg_id:
-                parsed_chat.pinned_message = await client.get_messages(
-                    parsed_chat.id,
-                    message_ids=full_chat.pinned_msg_id
-                )
+                try:
+                    parsed_chat.pinned_message = await client.get_messages(
+                        parsed_chat.id,
+                        message_ids=full_chat.pinned_msg_id,
+                        sleep_threshold=0
+                    )
+                except (FloodWait, FloodPremiumWait):
+                    pass
 
             if isinstance(full_chat.exported_invite, raw.types.ChatInviteExported):
                 parsed_chat.invite_link = full_chat.exported_invite.link

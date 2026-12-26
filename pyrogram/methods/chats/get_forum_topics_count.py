@@ -58,6 +58,6 @@ class GetForumTopicsCount:
 
         rpc = raw.functions.channels.GetForumTopics(channel=peer, offset_date=0, offset_id=0, offset_topic=0, limit=0)
 
-        r = await self.invoke(rpc, sleep_threshold=-1)
+        r = await self.invoke(rpc, sleep_threshold=self.sleep_threshold)
 
         return r.count

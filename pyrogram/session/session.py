@@ -23,6 +23,7 @@ import bisect
 import contextlib
 import logging
 import os
+import random
 from datetime import datetime, timedelta
 from hashlib import sha1
 from io import BytesIO
@@ -37,6 +38,7 @@ from pyrogram.errors import (
     BadMsgNotification,
     FloodWait,
     InternalServerError,
+    PeerFlood,
     RPCError,
     SecurityCheckMismatch,
     ServiceUnavailable,
@@ -44,6 +46,7 @@ from pyrogram.errors import (
 from pyrogram.raw.all import layer
 from pyrogram.raw.core import FutureSalts, Int, MsgContainer, TLObject
 
+from .flood_guard import FloodGuard
 from .internals import MsgFactory, MsgId
 from pyrogram.connection import Connection
 
@@ -72,6 +75,10 @@ class Session:
     WAIT_TIMEOUT = 15
     SLEEP_THRESHOLD = 10
     MAX_RETRIES = 10
+    FLOOD_MAX_RETRIES = 2
+    RETRY_BASE_DELAY = 0.5
+    RETRY_MAX_DELAY = 8.0
+    START_MAX_DELAY = 30.0
     ACKS_THRESHOLD = 10
     PING_INTERVAL = 5
     STORED_MSG_IDS_MAX_SIZE = 1000 * 2
@@ -124,8 +131,28 @@ class Session:
 
         self.last_reconnect_attempt = None
 
+    def _get_flood_guard(self):
+        guard = getattr(self.client, "_flood_guard", None)
+        if guard is None:
+            guard = FloodGuard()
+            try:
+                self.client._flood_guard = guard
+            except Exception:
+                pass
+        return guard
+
+    @classmethod
+    def _retry_delay(cls, attempt):
+        base = min(
+            cls.RETRY_MAX_DELAY,
+            cls.RETRY_BASE_DELAY * (2 ** max(0, attempt - 1)),
+        )
+        return base + random.uniform(0.0, base * 0.25)
+
     async def start(self):
+        attempt = 0
         while True:
+            attempt += 1
             self.connection = self.client.connection_factory(
                 dc_id=self.dc_id,
                 test_mode=self.test_mode,
@@ -170,8 +197,28 @@ class Session:
             except AuthKeyDuplicated as e:
                 await self.stop()
                 raise e
-            except (OSError, RPCError):
+            except (OSError, RPCError) as e:
                 await self.stop()
+                delay = min(
+                    self.START_MAX_DELAY,
+                    float(2 ** min(attempt - 1, 5)),
+                )
+                if isinstance(e, (FloodWait, FloodPremiumWait)):
+                    try:
+                        amount = float(e.value)
+                    except (TypeError, ValueError):
+                        amount = 1.0
+                    self._get_flood_guard().note_flood(amount)
+                    delay = max(delay, amount + 1.0)
+                delay += random.uniform(0.0, delay * 0.25)
+                log.warning(
+                    "[%s] Session start failed (attempt %s): %s; retrying in %.1fs",
+                    self.client.name,
+                    attempt,
+                    str(e) or repr(e),
+                    delay,
+                )
+                await asyncio.sleep(delay)
             except Exception as e:
                 await self.stop()
                 raise e
@@ -472,8 +519,14 @@ class Session:
             inner_query = query
 
         query_name = ".".join(inner_query.QUALNAME.split(".")[1:])
+        guard = self._get_flood_guard()
+        flood_retries = self.FLOOD_MAX_RETRIES
+        threshold = sleep_threshold
+        if threshold is None or threshold < 0:
+            threshold = 0
 
         while retries > 0:
+            await guard.prepare(inner_query, threshold)
             try:
                 if (
                     self.connection is None
@@ -484,33 +537,76 @@ class Session:
                         "[%s] Connection is closed or not established. Attempting to reconnect...",
                         self.client.name,
                     )
-                    await self.restart()
-                    await asyncio.sleep(1)
+                    retries -= 1
+                    if retries <= 0:
+                        raise ConnectionError(
+                            "Connection is closed or not established"
+                        )
+                    try:
+                        await self.restart()
+                    except Exception as restart_error:
+                        log.warning(
+                            "[%s] Failed to restart session: %s",
+                            self.client.name,
+                            str(restart_error) or repr(restart_error),
+                        )
+                    await asyncio.sleep(
+                        self._retry_delay(Session.MAX_RETRIES - retries)
+                    )
                     continue
 
                 return await self.send(query, timeout=timeout)
             except (FloodWait, FloodPremiumWait) as e:
-                amount = e.value
-
-                if amount > sleep_threshold >= 0:
+                try:
+                    amount = float(e.value)
+                except (TypeError, ValueError):
+                    amount = 1.0
+                guard.note_flood(amount)
+                if amount > threshold:
+                    log.warning(
+                        '[%s] FloodWait %ss on "%s"; cooldown applied',
+                        self.client.name,
+                        amount,
+                        query_name,
+                    )
                     raise
-
+                if flood_retries <= 0:
+                    log.warning(
+                        '[%s] FloodWait %ss on "%s" persisted after %s retries; raising',
+                        self.client.name,
+                        amount,
+                        query_name,
+                        self.FLOOD_MAX_RETRIES,
+                    )
+                    raise
+                flood_retries -= 1
+                remaining = guard.remaining()
                 log.warning(
-                    '[%s] Waiting for %s seconds before continuing (required by "%s")',
+                    '[%s] Waiting for %.1fs before continuing (required by "%s", retry %s/%s)',
                     self.client.name,
-                    amount,
+                    remaining,
                     query_name,
+                    self.FLOOD_MAX_RETRIES - flood_retries,
+                    self.FLOOD_MAX_RETRIES,
                 )
-
-                await asyncio.sleep(amount)
+                await asyncio.sleep(remaining)
+            except PeerFlood as e:
+                delay = guard.note_peer_flood()
+                log.warning(
+                    '[%s] PeerFlood on "%s"; pausing requests for %ss',
+                    self.client.name,
+                    query_name,
+                    int(delay),
+                )
+                raise e
             except (OSError, InternalServerError, ServiceUnavailable) as e:
                 retries -= 1
-                if retries == 0:
+                if retries <= 0:
                     raise e
-
+                attempt = Session.MAX_RETRIES - retries
                 (log.warning if retries < 2 else log.info)(
                     '[%s] Retrying "%s" due to: %s',
-                    Session.MAX_RETRIES - retries,
+                    attempt,
                     query_name,
                     str(e) or repr(e),
                 )
@@ -525,6 +621,6 @@ class Session:
                             str(restart_error) or repr(restart_error),
                         )
 
-                await asyncio.sleep(0.5)
+                await asyncio.sleep(self._retry_delay(attempt))
 
         raise TimeoutError("Exceeded maximum number of retries")

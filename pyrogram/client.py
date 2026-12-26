@@ -54,7 +54,7 @@ from .connection import Connection
 from .connection.transport import TCP, TCPAbridged
 from pyrogram.handlers.handler import Handler
 from pyrogram.methods import Methods
-from pyrogram.session import Auth, Session
+from pyrogram.session import Auth, FloodGuard, Session
 from pyrogram.storage import FileStorage, MemoryStorage
 from pyrogram.types import User, TermsOfService, Message, CallbackQuery
 from pyrogram.types.pyromod import ListenerTypes
@@ -302,6 +302,9 @@ class Client(Methods):
         self.me: Optional[User] = None
 
         self.message_cache = Cache(message_cache_size)
+
+        self._flood_guard = FloodGuard()
+        self.auto_join_linked_chat = False
 
         # Sometimes, for some reason, the server will stop sending updates and will only respond to pings.
         # This watchdog will invoke updates.GetState in order to wake up the server and enable it sending updates again

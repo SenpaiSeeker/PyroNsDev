@@ -25,7 +25,7 @@ import pyrogram
 from pyrogram import raw
 from pyrogram import types
 from pyrogram import utils
-from pyrogram.errors import RPCError, MediaEmpty
+from pyrogram.errors import MediaEmpty
 from pyrogram.file_id import FileType
 from .inline_session import get_session
 
@@ -244,10 +244,8 @@ class EditInlineMedia:
                     ),
                     sleep_threshold=self.sleep_threshold
                 )
-            except RPCError as e:
+            except MediaEmpty:
                 if i == self.MAX_RETRIES - 1:
                     raise
 
-                if isinstance(e, MediaEmpty):
-                    # Must wait due to a server race condition
-                    await asyncio.sleep(1)
+                await asyncio.sleep(1)

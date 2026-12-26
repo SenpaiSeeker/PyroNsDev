@@ -19,7 +19,7 @@
 import pyrogram
 
 from pyrogram import raw, types, utils
-from pyrogram.errors import PeerIdInvalid
+from pyrogram.errors import FloodPremiumWait, FloodWait, PeerIdInvalid
 from typing import Union
 from ..object import Object
 from ..update import Update
@@ -64,9 +64,18 @@ class StoryDeleted(Object, Update):
         sender_chat = None
 
         if isinstance(peer, raw.types.InputPeerSelf):
-            r = await client.invoke(raw.functions.users.GetUsers(id=[raw.types.InputPeerSelf()]))
-            peer_id = r[0].id
-            users.update({i.id: i for i in r})
+            try:
+                r = await client.invoke(
+                    raw.functions.users.GetUsers(id=[raw.types.InputPeerSelf()]),
+                    sleep_threshold=0
+                )
+            except (FloodWait, FloodPremiumWait):
+                r = None
+            if r:
+                peer_id = r[0].id
+                users.update({i.id: i for i in r})
+            else:
+                peer_id = getattr(getattr(client, "me", None), "id", 0) or 0
         elif isinstance(peer, (raw.types.InputPeerUser, raw.types.InputPeerChannel)):
             peer_id = utils.get_input_peer_id(peer)
         else:
@@ -79,9 +88,10 @@ class StoryDeleted(Object, Update):
                         id=[
                             await client.resolve_peer(peer_id)
                         ]
-                    )
+                    ),
+                    sleep_threshold=0
                 )
-            except PeerIdInvalid:
+            except (PeerIdInvalid, FloodWait, FloodPremiumWait):
                 pass
             else:
                 users.update({i.id: i for i in r})

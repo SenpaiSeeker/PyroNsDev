@@ -17,7 +17,6 @@
 #  along with Pyrogram.  If not, see <http://www.gnu.org/licenses/>.
 
 import logging
-import asyncio
 import time
 from datetime import datetime
 from functools import partial
@@ -630,9 +629,10 @@ class Message(Object, Update):
                                 await client.resolve_peer(from_id),
                                 await client.resolve_peer(peer_id)
                             ]
-                        )
+                        ),
+                        sleep_threshold=0,
                     )
-                except PeerIdInvalid:
+                except (PeerIdInvalid, FloodWait, FloodPremiumWait):
                     pass
                 else:
                     users.update({i.id: i for i in r})
@@ -784,11 +784,12 @@ class Message(Object, Update):
                     parsed_message.pinned_message = await client.get_messages(
                         parsed_message.chat.id,
                         reply_to_message_ids=message.id,
-                        replies=0
+                        replies=0,
+                        sleep_threshold=0
                     )
 
                     parsed_message.service = enums.MessageServiceType.PINNED_MESSAGE
-                except MessageIdsEmpty:
+                except (MessageIdsEmpty, FloodWait, FloodPremiumWait):
                     pass
 
             if isinstance(action, raw.types.MessageActionGameScore):
@@ -799,11 +800,12 @@ class Message(Object, Update):
                         parsed_message.reply_to_message = await client.get_messages(
                             parsed_message.chat.id,
                             reply_to_message_ids=message.id,
-                            replies=0
+                            replies=0,
+                            sleep_threshold=0
                         )
 
                         parsed_message.service = enums.MessageServiceType.GAME_HIGH_SCORE
-                    except MessageIdsEmpty:
+                    except (MessageIdsEmpty, FloodWait, FloodPremiumWait):
                         pass
 
             if parsed_message.chat is not None:
@@ -821,7 +823,7 @@ class Message(Object, Update):
 
         if isinstance(message, raw.types.Message):
             message_thread_id = None
-            entities = [types.MessageEntity._parse(client, entity, users) for entity in message.entities]
+            entities = [types.MessageEntity._parse(client, entity, users) for entity in (message.entities or [])]
             entities = types.List(filter(lambda x: x is not None, entities))
 
             forward_from = None
@@ -1064,7 +1066,7 @@ class Message(Object, Update):
                             parsed_message.topic = types.ForumTopic._parse(topics[thread_id])
                         else:
                             try:
-                                msg = await client.get_messages(parsed_message.chat.id,message.id)
+                                msg = await client.get_messages(parsed_message.chat.id,message.id, sleep_threshold=0)
                                 if getattr(msg, "topic"):
                                     parsed_message.topic = msg.topic
                             except Exception:
@@ -1119,24 +1121,12 @@ class Message(Object, Update):
                                 try:
                                     reply_to_message = await client.get_messages(
                                         replies=replies - 1,
+                                        sleep_threshold=0,
                                         **reply_to_params
                                     )
-                                except (FloodWait, FloodPremiumWait) as e:
-                                    await asyncio.sleep(e.value)
-                                    try:
-                                        reply_to_message = await client.get_messages(
-                                            replies=replies - 1,
-                                            **reply_to_params
-                                        )
-                                    except (
-                                        ChannelPrivate,
-                                        ChannelInvalid,
-                                        PeerIdInvalid,
-                                    ):
-                                        failures[key] = (
-                                            time.monotonic() + 600
-                                        )
                                 except (
+                                    FloodWait,
+                                    FloodPremiumWait,
                                     ChannelPrivate,
                                     ChannelInvalid,
                                     PeerIdInvalid,
@@ -1152,7 +1142,8 @@ class Message(Object, Update):
                         try:
                             reply_to_story = await client.get_stories(
                                 parsed_message.reply_to_story_user_id,
-                                parsed_message.reply_to_story_id
+                                parsed_message.reply_to_story_id,
+                                sleep_threshold=0
                             )
                         except Exception:
                             pass

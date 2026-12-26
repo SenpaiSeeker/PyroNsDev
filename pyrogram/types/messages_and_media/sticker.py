@@ -22,7 +22,7 @@ from typing import List, Dict, Type
 import pyrogram
 from pyrogram import raw, utils
 from pyrogram import types
-from pyrogram.errors import StickersetInvalid
+from pyrogram.errors import FloodPremiumWait, FloodWait, StickersetInvalid
 from pyrogram.file_id import FileId, FileType, FileUniqueId, FileUniqueType
 from ..object import Object
 
@@ -129,7 +129,8 @@ class Sticker(Object):
                         access_hash=set_access_hash
                     ),
                     hash=0
-                )
+                ),
+                sleep_threshold=0
             )).set.short_name
 
             Sticker.cache[(set_id, set_access_hash)] = name
@@ -139,7 +140,7 @@ class Sticker(Object):
                     Sticker.cache.pop(next(iter(Sticker.cache)))
 
             return name
-        except StickersetInvalid:
+        except (FloodPremiumWait, FloodWait, StickersetInvalid):
             return None
 
     @staticmethod

@@ -23,7 +23,13 @@ from typing import Union
 
 import pyrogram
 from pyrogram import enums, raw, utils
-from pyrogram.errors import ChannelInvalid, ChannelPrivate, PeerIdInvalid
+from pyrogram.errors import (
+    ChannelInvalid,
+    ChannelPrivate,
+    PeerIdInvalid,
+    UsernameInvalid,
+    UsernameNotOccupied,
+)
 
 log = logging.getLogger(__name__)
 
@@ -227,11 +233,21 @@ class ResolvePeer:
                     try:
                         return await self.storage.get_peer_by_username(peer_id)
                     except KeyError:
-                        resolved = await self.invoke(
-                            raw.functions.contacts.ResolveUsername(
-                                username=peer_id
+                        if self._negative_peer_cached(peer_id):
+                            raise PeerIdInvalid
+                        try:
+                            resolved = await self.invoke(
+                                raw.functions.contacts.ResolveUsername(
+                                    username=peer_id
+                                )
                             )
-                        )
+                        except (
+                            PeerIdInvalid,
+                            UsernameInvalid,
+                            UsernameNotOccupied,
+                        ):
+                            self._negative_peer_remember(peer_id)
+                            raise
 
                         try:
                             return await self.storage.get_peer_by_username(

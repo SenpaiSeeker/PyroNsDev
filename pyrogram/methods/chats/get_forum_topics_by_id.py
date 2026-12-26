@@ -77,7 +77,7 @@ class GetForumTopicsByID:
 
         rpc = raw.functions.channels.GetForumTopicsByID(channel=peer, topics=ids)
 
-        r = await self.invoke(rpc, sleep_threshold=-1)
+        r = await self.invoke(rpc, sleep_threshold=self.sleep_threshold)
 
         if is_iterable:
             topic_list = []

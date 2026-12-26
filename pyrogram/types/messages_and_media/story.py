@@ -20,7 +20,13 @@ import pyrogram
 
 from datetime import datetime
 from pyrogram import enums, raw, types, utils
-from pyrogram.errors import ChannelInvalid, ChannelPrivate, PeerIdInvalid
+from pyrogram.errors import (
+    ChannelInvalid,
+    ChannelPrivate,
+    FloodPremiumWait,
+    FloodWait,
+    PeerIdInvalid,
+)
 from typing import BinaryIO, Callable, List, Optional, Union
 from ..object import Object
 from ..update import Update
@@ -189,9 +195,18 @@ class Story(Object, Update):
             media_type = enums.MessageMediaType.VIDEO
 
         if isinstance(peer, raw.types.InputPeerSelf):
-            r = await client.invoke(raw.functions.users.GetUsers(id=[raw.types.InputPeerSelf()]))
-            peer_id = r[0].id
-            users.update({i.id: i for i in r})
+            try:
+                r = await client.invoke(
+                    raw.functions.users.GetUsers(id=[raw.types.InputPeerSelf()]),
+                    sleep_threshold=0
+                )
+            except (FloodWait, FloodPremiumWait):
+                r = None
+            if r:
+                peer_id = r[0].id
+                users.update({i.id: i for i in r})
+            else:
+                peer_id = getattr(getattr(client, "me", None), "id", 0) or 0
         elif isinstance(peer, raw.types.InputPeerUser):
             peer_id = utils.get_input_peer_id(peer)
         elif isinstance(peer, raw.types.InputPeerChannel):
@@ -199,9 +214,16 @@ class Story(Object, Update):
             if peer_id not in chats:
                 try:
                     r = await client.invoke(
-                        raw.functions.channels.GetChannels(id=[peer])
+                        raw.functions.channels.GetChannels(id=[peer]),
+                        sleep_threshold=0
                     )
-                except (ChannelInvalid, ChannelPrivate, PeerIdInvalid):
+                except (
+                    ChannelInvalid,
+                    ChannelPrivate,
+                    FloodWait,
+                    FloodPremiumWait,
+                    PeerIdInvalid,
+                ):
                     pass
                 else:
                     chats.update({peer_id: r.chats[0]})
@@ -215,9 +237,10 @@ class Story(Object, Update):
                         id=[
                             await client.resolve_peer(peer_id)
                         ]
-                    )
+                    ),
+                    sleep_threshold=0
                 )
-            except PeerIdInvalid:
+            except (PeerIdInvalid, FloodWait, FloodPremiumWait):
                 pass
             else:
                 users.update({i.id: i for i in r})

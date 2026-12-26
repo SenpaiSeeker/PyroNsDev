@@ -109,9 +109,14 @@ class CallbackQuery(Object, Update):
                 try:
                     message = await client.get_messages(
                         chat_id=chat_id,
-                        message_ids=message_id
+                        message_ids=message_id,
+                        sleep_threshold=0
                     )
-                except errors.ChannelPrivate:
+                except (
+                    errors.ChannelPrivate,
+                    errors.FloodWait,
+                    errors.FloodPremiumWait,
+                ):
                     message = None
                 if not message:
                     channel = chats.get(peer_id, None)
