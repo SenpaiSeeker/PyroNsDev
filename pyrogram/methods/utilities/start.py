@@ -71,11 +71,5 @@ class Start:
             raise
         else:
             self.me = await self.get_me()
-            try:
-                import pyrogram.helpers.secret as secret
-                if self.me.is_bot:
-                    secret.init_secret(self)
-            except Exception:
-                pass
             await self.initialize()
             return self
